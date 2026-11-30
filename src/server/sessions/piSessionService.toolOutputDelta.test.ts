@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PiSessionService } from "./piSessionService.js";
-import { CapturingSessionEventHub, fakeRuntime, runtimeCreator, sessionGateway, sessionRecord, testModelRuntime } from "./piSessionService.testSupport.js";
+import { CapturingSessionEventHub, fakeRuntime, runtimeCreator, sessionGateway, sessionRecord, sessionRef, testModelRuntime } from "./piSessionService.testSupport.js";
 
 const TEST_AGENT_DIR = "/tmp/pi-web-test-agent";
 
@@ -57,6 +57,23 @@ describe("PiSessionService delta-encoded tool output", () => {
       const toolUpdates = events.sessionEvents.flatMap(({ event }) => event.type === "tool.update" ? [event] : []);
       expect(toolUpdates).toEqual([]);
       expect(events.sessionEvents.some(({ event }) => event.type === "pi.event")).toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("releases a session's tracked output when the session is closed", async () => {
+    const { fake, service, events } = toolService();
+    try {
+      await service.start("/workspace");
+      fake.emit({ type: "tool_execution_update", toolCallId: "call-1", toolName: "bash", partialResult: toolUpdate("output") });
+      // The provider reports the session's tracked output while it is live.
+      const provider = events.sessionJoinFrameProvider("session-1");
+      expect(provider?.().length).toBeGreaterThan(0);
+      // Closing the session never reports the tool call completing, so the
+      // tracked output would otherwise be retained for the daemon's lifetime.
+      await service.stop(sessionRef("session-1"));
+      expect(provider?.()).toEqual([]);
     } finally {
       await service.dispose();
     }

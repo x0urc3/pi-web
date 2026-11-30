@@ -95,6 +95,15 @@ describe("ToolOutputDeltaTracker", () => {
     expect(event).toMatchObject({ type: "tool.update", text: "fresh" });
   });
 
+  it("forgets every tool call of a session", () => {
+    const tracker = new ToolOutputDeltaTracker();
+    tracker.publish("session-1", update("hello", "call-1"));
+    tracker.publish("session-2", update("other", "call-2"));
+    tracker.endSession("session-1");
+    expect(tracker.snapshots("session-1")).toEqual([]);
+    expect(tracker.snapshots("session-2")).toHaveLength(1);
+  });
+
   it("forgets every tool call when disposed", () => {
     const tracker = new ToolOutputDeltaTracker();
     tracker.publish("session-1", update("hello"));

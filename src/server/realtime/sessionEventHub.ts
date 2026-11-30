@@ -65,6 +65,16 @@ export class SessionEventHub {
   }
 
   /**
+   * The provider that supplies a session's join frames, if one is registered.
+   *
+   * The provider is consulted on every join, so it reports the session's
+   * current state rather than a snapshot taken earlier.
+   */
+  sessionJoinFrameProvider(sessionId: string): (() => readonly SessionUiEvent[]) | undefined {
+    return this.sessionJoinFrames.get(sessionId);
+  }
+
+  /**
    * Frame sent to each global subscriber the moment it joins, before any live
    * event. It closes the join race for state the browser would otherwise only
    * fetch over HTTP: with two proxy hops in federation, that fetch can resolve

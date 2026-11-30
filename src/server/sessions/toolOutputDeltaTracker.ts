@@ -127,6 +127,20 @@ export class ToolOutputDeltaTracker {
     return snapshots;
   }
 
+  /**
+   * Forget every tool call of a session.
+   *
+   * The tracker holds each tool call's published output, so a session that
+   * is closed or stopped without its tool calls reporting completion would
+   * otherwise retain that output for the daemon's lifetime.
+   */
+  endSession(sessionId: string): void {
+    const siblings = this.streamsBySession.get(sessionId);
+    if (siblings === undefined) return;
+    for (const toolCallId of siblings) this.streams.delete(toolCallId);
+    this.streamsBySession.delete(sessionId);
+  }
+
   /** Forget every tool call. */
   dispose(): void {
     this.streams.clear();

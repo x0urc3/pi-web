@@ -4543,6 +4543,10 @@ export class PiSessionService implements SessionRouteService {
     this.mcpAuthFlows.cancelSession(sessionId);
     this.active.delete(sessionId);
     this.events.clearSessionJoinFrames(sessionId);
+    // The tracker holds each tool call's published output. A closed session's
+    // tool calls never report completing, so that output would be retained
+    // for the daemon's lifetime.
+    this.toolOutputDeltas.endSession(sessionId);
     this.events.mediaIndex.forgetSession({ id: sessionId, cwd: active.runtime.session.sessionManager.getCwd() });
     this.activities.delete(sessionId);
     const session = active.runtime.session;
