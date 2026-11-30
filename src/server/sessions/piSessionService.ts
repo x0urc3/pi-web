@@ -5329,13 +5329,17 @@ export class PiSessionService implements SessionRouteService {
       } else if ((eventType === "message_end" && getString(message, "role") === "assistant") || eventType === "agent_end") {
         this.publishedAssistantPartials.delete(session);
       }
-      if (eventType === "tool_execution_update") {
+      if (eventType === "tool_execution_update" && getString(event, "parentToolCallId") === undefined) {
         // The SDK reports a tool's whole output on every update
         // (`AgentToolUpdateCallback`, earendil-works/pi
         // packages/agent/src/types.ts:463), so publishing each one re-sends
         // the output on a growing schedule. The tracker publishes the
         // difference instead, and the event says so, so a browser appends it
         // rather than replacing.
+        //
+        // A nested tool's output belongs to its parent's result, so it keeps
+        // the projection guard in `toClientEvent` and is not published as a
+        // tool update of its own.
         this.events.publish(
           session.sessionId,
           this.toolOutputDeltas.publish(session.sessionId, {

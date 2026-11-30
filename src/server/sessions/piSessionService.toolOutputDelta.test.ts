@@ -41,6 +41,27 @@ describe("PiSessionService delta-encoded tool output", () => {
     }
   });
 
+  it("keeps a nested tool's output inside its parent result", async () => {
+    const { fake, service, events } = toolService();
+    try {
+      await service.start("/workspace");
+      fake.emit({
+        type: "tool_execution_update",
+        toolCallId: "child-1",
+        toolName: "bash",
+        parentToolCallId: "parent-1",
+        partialResult: toolUpdate("nested output"),
+      });
+      // A nested tool's output belongs to its parent's result, so it is not
+      // published as a tool update of its own.
+      const toolUpdates = events.sessionEvents.flatMap(({ event }) => event.type === "tool.update" ? [event] : []);
+      expect(toolUpdates).toEqual([]);
+      expect(events.sessionEvents.some(({ event }) => event.type === "pi.event")).toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
   it("publishes the whole output again when the tool rewrites it", async () => {
     const { fake, service, events } = toolService();
     try {
