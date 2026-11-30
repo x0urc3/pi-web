@@ -2599,6 +2599,11 @@ export class SessionController {
     // Tree invalidations also retire a separately loaded tree picker.
     if (event.type === "session.name" || event.type === "session.error" || event.type === "command.output"
       || event.type === "session.tree.changed") return false;
+    // A tool's output is not in the snapshot while the tool runs, and an
+    // append carries only the difference since the last update. Dropping
+    // either would lose that output for good: an append continues from the
+    // update before it, so dropping the update breaks the chain too.
+    if (event.type === "tool.append" || event.type === "tool.update") return false;
     const watermark = this.streamWatermark;
     if (watermark === undefined || watermark.sessionId !== this.getState().selectedSession?.id) return false;
     return event.seq !== undefined && event.seq <= watermark.seq;

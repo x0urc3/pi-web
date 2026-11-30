@@ -69,6 +69,38 @@ describe("SessionController stream seed + watermark reconciliation", () => {
     ]);
   });
 
+  it("does not drop a tool append below the watermark", async () => {
+    const socket = new EmitSocket();
+    let state: AppState = { ...initialAppState(), selectedWorkspace: workspace, sessions: [oldSession] };
+    const api: typeof defaultApi = {
+      ...defaultApi,
+      transcriptSnapshot: () => transcriptSnapshotFixture(
+        { messages: [{ role: "user", content: "question" }], start: 0, total: 1 },
+        { ...status(oldSession.id), isStreaming: true },
+        { seq: 4, partial: null },
+      ),
+    };
+    const controller = new SessionController(
+      () => state,
+      (patch) => { state = { ...state, ...patch }; },
+      () => undefined,
+      undefined,
+      { api, socket },
+    );
+
+    await controller.selectSession(oldSession, { updateUrl: false });
+
+    socket.emit({ type: "tool.start", toolName: "bash", toolCallId: "tool-1", summary: "ls" });
+    // A tool append carries a difference, and the next append continues from
+    // it, so dropping one would lose that part of the output for good.
+    socket.emit({ type: "tool.update", toolName: "bash", toolCallId: "tool-1", text: "first", content: undefined, details: undefined, seq: 4 });
+    socket.emit({ type: "tool.append", toolName: "bash", toolCallId: "tool-1", text: " more", content: undefined, details: undefined, seq: 5 });
+    runPendingAnimationFrames();
+
+    const toolLine = state.messages.find((line) => line.parts.some((part) => part.type === "toolExecution"));
+    expect(toolLine?.parts[0]).toMatchObject({ resultText: "first more" });
+  });
+
   it("applies buffered events replayed after join through the same watermark", async () => {
     const socket = new EmitSocket();
     const page = deferred<MessagePage>();
