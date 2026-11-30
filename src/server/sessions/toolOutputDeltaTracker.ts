@@ -64,6 +64,15 @@ export class ToolOutputDeltaTracker {
    */
   publish(sessionId: string, update: ToolOutputUpdate): SessionUiEvent {
     const stream = this.streams.get(update.toolCallId);
+    // A difference needs the output to have grown by appending, and the
+    // structured output to be a single text block so the difference has a
+    // structured form. Output that reports anything else — an image, several
+    // blocks — has no difference and is published whole.
+    //
+    // The structured check is also why one image ends delta encoding for that
+    // tool call: the published content is no longer a single text block, so
+    // every later update is published whole and the output grows on the
+    // schedule it had before.
     const canDelta = stream !== undefined
       && update.text.startsWith(stream.publishedText)
       && isSingleTextBlock(stream.publishedContent)
