@@ -750,6 +750,15 @@ export function parseSessionStreamEvent(value: unknown): SessionUiEvent {
         ...optionalField("content", record["content"]),
         ...optionalField("details", record["details"]),
       };
+    case "tool.append":
+      return {
+        type: "tool.append",
+        toolName: requireString(record, "toolName"),
+        toolCallId: requireString(record, "toolCallId"),
+        text: requireString(record, "text"),
+        ...optionalField("content", record["content"]),
+        ...optionalField("details", record["details"]),
+      };
     case "tool.end":
       return {
         type: "tool.end",

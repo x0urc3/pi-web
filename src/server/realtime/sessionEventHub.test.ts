@@ -26,6 +26,46 @@ describe("SessionEventHub", () => {
     expect(otherSocket.send).not.toHaveBeenCalled();
   });
 
+  it("sends a subscriber that joins mid-session the session's join frames", () => {
+    const hub = new SessionEventHub();
+    const early = new FakeSocket();
+    hub.add("s1", early);
+    hub.setSessionJoinFrames("s1", () => [{ type: "tool.update", toolName: "bash", toolCallId: "call-1", text: "output so far" }]);
+
+    const late = new FakeSocket();
+    hub.add("s1", late);
+
+    // The subscriber that was already there is not sent the join frame; only
+    // the one that just joined receives it.
+    expect(late.send).toHaveBeenCalledWith(JSON.stringify({ type: "tool.update", toolName: "bash", toolCallId: "call-1", text: "output so far" }));
+    expect(early.send).not.toHaveBeenCalled();
+  });
+
+  it("consults the join frame provider on every join", () => {
+    const hub = new SessionEventHub();
+    let output = "first";
+    hub.setSessionJoinFrames("s1", () => [{ type: "tool.update", toolName: "bash", toolCallId: "call-1", text: output }]);
+
+    const first = new FakeSocket();
+    hub.add("s1", first);
+    output = "second";
+    const second = new FakeSocket();
+    hub.add("s1", second);
+
+    expect(second.send).toHaveBeenCalledWith(JSON.stringify({ type: "tool.update", toolName: "bash", toolCallId: "call-1", text: "second" }));
+  });
+
+  it("sends no join frames once a session stops providing them", () => {
+    const hub = new SessionEventHub();
+    hub.setSessionJoinFrames("s1", () => [{ type: "tool.update", toolName: "bash", toolCallId: "call-1", text: "output" }]);
+    hub.clearSessionJoinFrames("s1");
+
+    const socket = new FakeSocket();
+    hub.add("s1", socket);
+
+    expect(socket.send).not.toHaveBeenCalled();
+  });
+
   it("keeps notification inbox events session-scoped and sequence-stamped", () => {
     const hub = new SessionEventHub();
     const sessionSocket = new FakeSocket();

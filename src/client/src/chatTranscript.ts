@@ -61,6 +61,7 @@ export function applyTranscriptEvent(messages: ChatLine[], event: SessionUiEvent
   }
   if (event.type === "tool.start") return appendToolExecutionStart(messages, event);
   if (event.type === "tool.update") return updateToolExecution(messages, event.toolCallId, (part) => mergeToolExecutionUpdate(part, event));
+  if (event.type === "tool.append") return updateToolExecution(messages, event.toolCallId, (part) => mergeToolExecutionAppend(part, event));
   if (event.type === "tool.end") {
     return finalizeToolExecution(messages, {
       toolCallId: event.toolCallId,
@@ -197,6 +198,45 @@ function mergeToolExecutionUpdate(part: ToolExecutionPart, event: Extract<Sessio
     ...(event.details === undefined ? {} : { details: event.details }),
     ...(preview === undefined ? {} : { preview }),
   };
+}
+
+/**
+ * Merge a difference of a tool's output into the part the browser holds.
+ *
+ * The server publishes only what a tool produced since its last update, so
+ * the difference is appended to the output already held rather than
+ * replacing it.
+ */
+function mergeToolExecutionAppend(part: ToolExecutionPart, event: Extract<SessionUiEvent, { type: "tool.append" }>): ToolExecutionPart {
+  const preview = previewFromDetails(event.details) ?? part.preview;
+  return {
+    ...part,
+    status: part.status === "pending" ? "running" : part.status,
+    resultText: (part.resultText ?? "") + event.text,
+    ...(event.content === undefined ? {} : { content: appendToolContent(part.content, event.content) }),
+    ...(event.details === undefined ? {} : { details: event.details }),
+    ...(preview === undefined ? {} : { preview }),
+  };
+}
+
+/**
+ * Append a difference of a tool's structured output to what the browser
+ * holds. Output that is not a single text block is replaced, because a
+ * difference cannot be placed in it.
+ */
+function appendToolContent(current: unknown, delta: unknown): unknown {
+  if (!Array.isArray(current) || !Array.isArray(delta)) return delta;
+  const held: readonly unknown[] = current;
+  const difference: readonly unknown[] = delta;
+  const last: unknown = held.at(-1);
+  const appended: unknown = difference.at(-1);
+  if (!isTextContentBlock(last) || !isTextContentBlock(appended)) return delta;
+  return [...held.slice(0, -1), { ...last, text: last.text + appended.text }];
+}
+
+function isTextContentBlock(value: unknown): value is { type: "text"; text: string } {
+  if (!isRecord(value)) return false;
+  return value["type"] === "text" && typeof value["text"] === "string";
 }
 
 function finalizeToolExecution(messages: ChatLine[], result: ToolResultUpdate, committed: boolean): ChatLine[] {

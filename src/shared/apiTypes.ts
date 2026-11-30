@@ -1515,6 +1515,16 @@ type SessionUiEventBody =
   | { type: "assistant.thinking.delta"; text: string; streamId?: string }
   | { type: "tool.start"; toolName: string; toolCallId: string; summary: string; args?: unknown }
   | { type: "tool.update"; toolName: string; toolCallId: string; text: string; content?: unknown; details?: unknown }
+  /**
+   * The part of a tool's output produced since the previous update.
+   *
+   * A tool's output arrives as the full text so far, so publishing every
+   * update re-sends the whole output on a growing schedule. This event
+   * carries only the new portion, and a browser appends it to what it
+   * already holds. A browser that predates this event ignores it and still
+   * receives the complete output with the tool's completion.
+   */
+  | { type: "tool.append"; toolName: string; toolCallId: string; text: string; content?: unknown; details?: unknown }
   | { type: "tool.end"; toolName: string; toolCallId: string; text: string; isError: boolean; content?: unknown; details?: unknown }
   | { type: "shell.start"; command: string; excludeFromContext?: boolean }
   | { type: "shell.chunk"; chunk: string }

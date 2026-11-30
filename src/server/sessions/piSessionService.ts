@@ -8,6 +8,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import type { AgentMessage, StreamFn } from "@earendil-works/pi-agent-core";
 import type { McpAuthServerOption, McpAuthServersResponse, OAuthFlowState, SessionActivity, SessionQueueMessageMutation } from "../../shared/apiTypes.js";
 import { runtimeActivityFallbackLabel, type RuntimeActivityPresentation } from "../../shared/sessionActivityPresentation.js";
+import { ToolOutputDeltaTracker } from "./toolOutputDeltaTracker.js";
 import { normalizeSessionDisplayName } from "../../shared/sessionDisplayName.js";
 import { QueueCompatibilityGuard, mirroredQueueEntries, mutableQueueAgent, mutableTextMirror, parseQueueMessageMutation, queuedMessageAttachmentCounts, queuedMessageAttachmentCount, snapshotAgentQueues, type QueueAgent } from "./queuedMessageMutation.js";
 import {
@@ -1247,6 +1248,8 @@ export class PiSessionService implements SessionRouteService {
   private readonly startupSessions = new Map<string, PiAgentSession>();
   private readonly activities = new Map<string, Omit<SessionActivity, "sessionId" | "runtimePresentation"> & { runtimePresentation: RuntimeActivityPresentation }>();
   private readonly heartbeat: NodeJS.Timeout;
+  /** Encodes a tool's streamed output as differences. */
+  private readonly toolOutputDeltas = new ToolOutputDeltaTracker();
   private readonly statistics = new SessionStatistics();
   private readonly commandService: SessionCommandService<PiAgentSession>;
   /** Runtime-identity gate held while Pi may await abandoned-branch summarization. */
@@ -1573,6 +1576,7 @@ export class PiSessionService implements SessionRouteService {
     this.unreadPublicationStopped = true;
     this.clearUnreadPublicationRetry();
     clearInterval(this.heartbeat);
+    this.toolOutputDeltas.dispose();
     this.clearCompactionDrainTimers();
     // Same startup-park hazard as closeActive(): settle `session_start` dialogs
     // of sessions still binding extensions before awaiting their pending opens.
@@ -4538,6 +4542,7 @@ export class PiSessionService implements SessionRouteService {
     this.endSessionExtensionDialogs(sessionId);
     this.mcpAuthFlows.cancelSession(sessionId);
     this.active.delete(sessionId);
+    this.events.clearSessionJoinFrames(sessionId);
     this.events.mediaIndex.forgetSession({ id: sessionId, cwd: active.runtime.session.sessionManager.getCwd() });
     this.activities.delete(sessionId);
     const session = active.runtime.session;
@@ -5261,6 +5266,10 @@ export class PiSessionService implements SessionRouteService {
 
   private bindRuntime(active: ActiveSession<PiSessionRuntime>, session: PiAgentSession = active.runtime.session): void {
     active.unsubscribe();
+    // A subscriber that joins mid-tool has missed the output published so
+    // far. The join frames carry it whole, so it starts from the same place
+    // as the browsers that were already subscribed.
+    this.events.setSessionJoinFrames(session.sessionId, () => this.toolOutputJoinFrames(session.sessionId));
     for (const [sessionId, candidate] of this.active.entries()) {
       if (candidate === active) {
         this.active.delete(sessionId);
@@ -5320,11 +5329,36 @@ export class PiSessionService implements SessionRouteService {
       } else if ((eventType === "message_end" && getString(message, "role") === "assistant") || eventType === "agent_end") {
         this.publishedAssistantPartials.delete(session);
       }
-      const clientEvent = toClientEvent(event, session.thinkingLevel, streamId);
-      if ((clientEvent.type === "message.end" || clientEvent.type === "message.append") && clientEvent.message !== undefined) {
-        clientEvent.message = this.browserTranscriptMessage(session, clientEvent.message);
+      if (eventType === "tool_execution_update") {
+        // The SDK reports a tool's whole output on every update
+        // (`AgentToolUpdateCallback`, earendil-works/pi
+        // packages/agent/src/types.ts:463), so publishing each one re-sends
+        // the output on a growing schedule. The tracker publishes the
+        // difference instead, and the event says so, so a browser appends it
+        // rather than replacing.
+        this.events.publish(
+          session.sessionId,
+          this.toolOutputDeltas.publish(session.sessionId, {
+            toolName: getString(event, "toolName") ?? "",
+            toolCallId: getString(event, "toolCallId") ?? "",
+            text: stringifyToolResult(getProperty(event, "partialResult")),
+            content: toolResultContent(getProperty(event, "partialResult")),
+            details: toolResultDetails(getProperty(event, "partialResult")),
+          }),
+          { id: session.sessionId, cwd: session.sessionManager.getCwd() },
+        );
+      } else {
+        const clientEvent = toClientEvent(event, session.thinkingLevel, streamId);
+        if ((clientEvent.type === "message.end" || clientEvent.type === "message.append") && clientEvent.message !== undefined) {
+          clientEvent.message = this.browserTranscriptMessage(session, clientEvent.message);
+        }
+        this.events.publish(session.sessionId, clientEvent, { id: session.sessionId, cwd: session.sessionManager.getCwd() });
       }
-      this.events.publish(session.sessionId, clientEvent, { id: session.sessionId, cwd: session.sessionManager.getCwd() });
+      if (eventType === "tool_execution_end") {
+        // The completion event carries the complete output, so the tracked
+        // difference is no longer needed.
+        this.toolOutputDeltas.end(getString(event, "toolCallId") ?? "");
+      }
       if ((eventType === "message_end" && getString(message, "role") === "assistant") || eventType === "agent_end") {
         this.assistantStreamIds.delete(session);
       }
@@ -5819,6 +5853,25 @@ export class PiSessionService implements SessionRouteService {
       ...(startupPresentation === undefined ? {} : { startupPresentation }),
     };
     this.events.publishGlobal(startupToken === undefined ? { type: "session.startup", activity } : { type: "session.startup", startupToken, activity });
+  }
+
+  /**
+   * The frames a subscriber to a session receives when it joins.
+   *
+   * A tool's output is published as differences, so a subscriber that joins
+   * mid-tool would otherwise hold only what arrives after it joined. These
+   * frames carry the complete output of every tool still running, as the
+   * first update published it, so the next difference continues where they
+   * leave off.
+   */
+  private toolOutputJoinFrames(sessionId: string): SessionUiEvent[] {
+    return this.toolOutputDeltas.snapshots(sessionId).map((snapshot) => ({
+      type: "tool.update",
+      toolName: snapshot.toolName,
+      toolCallId: snapshot.toolCallId,
+      text: snapshot.text,
+      content: snapshot.content,
+    }));
   }
 
   private publishActivity(session: PiAgentSession, runtimePresentation: RuntimeActivityPresentation, phase: "active" | "idle" | "error", detail?: string): void {

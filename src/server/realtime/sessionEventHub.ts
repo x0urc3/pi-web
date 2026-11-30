@@ -16,6 +16,7 @@ export class SessionEventHub {
   private readonly globalSockets = new Set<RealtimeSocket>();
   private readonly seqBySession = new Map<string, number>();
   private globalJoinFrame: (() => RealtimeEvent) | undefined;
+  private readonly sessionJoinFrames = new Map<string, () => readonly SessionUiEvent[]>();
 
   /** The service and routes use this same owned index; service disposal clears it. */
   constructor(readonly mediaIndex = new SessionMediaIndex()) {}
@@ -32,6 +33,35 @@ export class SessionEventHub {
       sockets.delete(socket);
       if (subscribers.inline.size === 0 && subscribers.reference.size === 0) this.socketsBySession.delete(sessionId);
     });
+    // A subscriber that joins mid-stream has missed whatever was published
+    // before it. The session's join frames carry that state whole.
+    const joinFrames = this.sessionJoinFrames.get(sessionId)?.() ?? [];
+    for (const frame of joinFrames) this.sendToSocket(sockets, socket, JSON.stringify(frame));
+  }
+
+  /**
+   * The frames a subscriber to a session receives when it joins.
+   *
+   * The provider is called on every join, so it reports the session's
+   * current state rather than a snapshot taken earlier.
+   */
+  setSessionJoinFrames(sessionId: string, frames: () => readonly SessionUiEvent[]): void {
+    this.sessionJoinFrames.set(sessionId, frames);
+  }
+
+  /** Stop sending join frames for a session. */
+  clearSessionJoinFrames(sessionId: string): void {
+    this.sessionJoinFrames.delete(sessionId);
+  }
+
+  /**
+   * The frames a subscriber to a session receives when it joins.
+   *
+   * The provider is consulted on every call, so this reports the session's
+   * current state rather than a snapshot taken earlier.
+   */
+  joinFramesFor(sessionId: string): readonly SessionUiEvent[] {
+    return this.sessionJoinFrames.get(sessionId)?.() ?? [];
   }
 
   /**
