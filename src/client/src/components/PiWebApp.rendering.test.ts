@@ -7,7 +7,7 @@ import { useDeferredContent, settleDeferredContent } from "../formatting/deferre
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialAppState, type AppState } from "../appState";
 import type { SessionInfo, SessionStatus, SessionWarning, Workspace } from "../api";
-import { configApi } from "../api";
+import { api, configApi } from "../api";
 import { SessionController } from "../controllers/sessionController";
 import { reportBrowserError, sessionBrowserErrorScope, workspaceBrowserErrorScope, type BrowserErrorRecovery } from "../browserErrors";
 import { machineSessionKey } from "../machineKeys";
@@ -59,6 +59,9 @@ beforeEach(() => {
   unexpectedRequest.mockClear();
   window.history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", themeStylesheetFetch(unexpectedRequest));
+  // The composer warms the slash-command list when it mounts, so the first
+  // "/" renders locally. That read is part of the render boundary here.
+  vi.spyOn(api, "commands").mockResolvedValue([]);
   // Theme discovery is outside this render-only fixture's orchestration boundary.
   vi.spyOn(themeCatalogApi, "loadThemeBootstrap").mockResolvedValue({ catalog: { themes: [], themePairs: [] }, stylesheets: [] });
   vi.spyOn(themeCatalogApi, "loadThemeCatalog").mockResolvedValue({ themes: [], themePairs: [] });

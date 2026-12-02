@@ -36,6 +36,8 @@ const MAX_FILE_COMPLETION_CACHE_ENTRIES = 32;
 type FileCompletionTrigger = Extract<PromptCompletionTrigger, { kind: "file" }>;
 
 interface CommandCompletionLookup {
+  session: SessionRef;
+  machineId: string;
   result?: { commands: SlashCommand[]; expiresAt: number };
 }
 
@@ -208,6 +210,8 @@ export class PromptEditor extends LitElement {
     }
     if (changed.has("disabled")) this.updateEditorDisabledState();
     if (changed.has("sessionId") || changed.has("machineId")) this.syncEditorDoc();
+    if (changed.has("sessionId") || changed.has("cwd") || changed.has("machineId")) this.prefetchCommandCompletions();
+    if (changed.has("disabled") && !this.disabled) this.prefetchCommandCompletions();
     if (this.focusWhenReady && this.editor !== undefined) {
       this.focusWhenReady = false;
       if (!this.disabled) this.editor.focus();
@@ -462,6 +466,10 @@ export class PromptEditor extends LitElement {
           EditorView.contentAttributes.of((view) => emptyDocumentContentAttributes(view.state)),
           EditorView.domEventHandlers({
             keyup: (event) => this.handleEditorKeyUp(event),
+            focus: () => {
+              this.prefetchCommandCompletions();
+              return false;
+            },
             blur: () => {
               if (this.commandCompletionActive || this.hasFileCompletions()) this.closeCompletions();
               return this.resetEditorModifierState();
@@ -605,28 +613,73 @@ export class PromptEditor extends LitElement {
   }
 
   private async refreshCommandCompletions(trigger: Extract<PromptCompletionTrigger, { kind: "command" }>, session: SessionRef, machineId: string) {
-    const cached = this.commandCompletionLookup?.result;
-    // Check freshness when a search starts, not while the user is typing.
-    if (!this.commandCompletionActive && cached !== undefined && Date.now() >= cached.expiresAt) {
-      this.commandCompletionLookup = undefined;
-    }
+    const searchActive = this.commandCompletionActive;
     this.commandCompletionActive = true;
     const existing = this.commandCompletionLookup;
-    if (existing?.result !== undefined) {
-      this.showCommandCompletions(trigger, existing.result.commands);
-      return;
+    // A list that belongs to another session cannot answer this search.
+    const reusable = existing !== undefined && this.lookupMatches(existing, session, machineId) ? existing : undefined;
+    if (reusable !== undefined) {
+      const cached = reusable.result;
+      if (cached !== undefined) {
+        // Check freshness when a search starts, not while the user is typing.
+        if (!searchActive && Date.now() >= cached.expiresAt) {
+          this.commandCompletionLookup = undefined;
+        } else {
+          this.showCommandCompletions(trigger, cached.commands);
+          return;
+        }
+      } else {
+        if (this.completions.length > 0) this.completions = [];
+        return; // Share the in-flight list request.
+      }
     }
     if (this.completions.length > 0) this.completions = [];
-    if (existing !== undefined) return; // Share the in-flight list request.
-
-    const lookup: CommandCompletionLookup = {};
+    const lookup: CommandCompletionLookup = { session, machineId };
     this.commandCompletionLookup = lookup;
     await this.loadCommandCompletions(lookup, session, machineId);
+  }
+
+  private lookupMatches(lookup: CommandCompletionLookup, session: SessionRef, machineId: string): boolean {
+    return lookup.session.id === session.id && lookup.session.cwd === session.cwd && lookup.machineId === machineId;
+  }
+
+  /**
+   * Warm the slash-command list before the user types one.
+   *
+   * The list is derived from the session's resources, so the first lookup in a
+   * session pays for opening the session in the daemon. Starting that request
+   * when the session is selected overlaps it with the transcript load, and the
+   * cached list makes the first "/" render locally.
+   */
+  private prefetchCommandCompletions(): void {
+    if (this.disabled) return;
+    const sessionId = this.sessionId;
+    const cwd = this.cwd;
+    if (sessionId === undefined || sessionId === "" || cwd === undefined || cwd === "") return;
+    const session: SessionRef = { id: sessionId, cwd };
+    const existing = this.commandCompletionLookup;
+    if (existing !== undefined) {
+      if (!this.lookupMatches(existing, session, this.machineId)) {
+        // The editor moved to another session; that list cannot serve this one.
+        this.commandCompletionLookup = undefined;
+      } else if (existing.result === undefined) {
+        return; // A list request for this session is already in flight.
+      } else if (Date.now() < existing.result.expiresAt) {
+        return; // Fresh enough to reuse.
+      } else {
+        this.commandCompletionLookup = undefined; // Expired: fetch a new list.
+      }
+    }
+    const lookup: CommandCompletionLookup = { session, machineId: this.machineId };
+    this.commandCompletionLookup = lookup;
+    void this.loadCommandCompletions(lookup, session, this.machineId);
   }
 
   private async loadCommandCompletions(lookup: CommandCompletionLookup, session: SessionRef, machineId: string) {
     const commands = await api.commands(session, machineId).catch(() => undefined);
     if (lookup !== this.commandCompletionLookup) return;
+    // The editor may have moved to another session while the list was loading.
+    if (lookup.session.id !== this.sessionId || lookup.machineId !== this.machineId) return;
     lookup.result = {
       commands: commands ?? [],
       // A failure retries on the next search; a successful empty list is cached.

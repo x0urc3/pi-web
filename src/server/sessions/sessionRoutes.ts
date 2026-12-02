@@ -38,6 +38,9 @@ const MAX_NOTIFICATION_CWD_LENGTH = 32 * 1024;
 const MAX_NOTIFICATION_DAEMON_ID_LENGTH = 512;
 const MAX_NOTIFICATION_ID_LENGTH = 1024;
 
+/** How long a browser may reuse a slash-command list before refetching it. */
+const COMMAND_LIST_CACHE_SECONDS = 60;
+
 export function registerSessionRoutes(app: FastifyInstance, sessions: SessionRouteService, eventHub: SessionEventHub, prefix = ""): void {
   app.get<{ Querystring: SessionQuery }>(`${prefix}/sessions`, async (request, reply) => {
     if (request.query.cwd === undefined || request.query.cwd === "") return reply.code(400).send({ error: "cwd query parameter is required" });
@@ -366,6 +369,9 @@ export function registerSessionRoutes(app: FastifyInstance, sessions: SessionRou
     const ref = sessionRefFromQueryOr400(request.params.sessionId, request.query, reply);
     if (ref === undefined) return reply;
     try {
+      // The command list is stable for a while, so browsers may reuse it
+      // instead of refetching the whole list on every keystroke.
+      reply.header("cache-control", `private, max-age=${String(COMMAND_LIST_CACHE_SECONDS)}`);
       return await sessions.commands(ref);
     } catch (error) {
       return reply.code(404).send({ error: errorMessage(error) });

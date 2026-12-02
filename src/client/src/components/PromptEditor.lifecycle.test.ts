@@ -161,6 +161,47 @@ describe("PromptEditor completion reset lifecycle", () => {
     });
   });
 
+  it("prefetches the slash-command list when the session is selected so the first slash renders locally", async () => {
+    const commands = vi.spyOn(api, "commands").mockResolvedValue([{ name: "tree", source: "builtin" }]);
+    const editor = new PromptEditor();
+    editor.sessionId = "session-a";
+    editor.cwd = "/repo";
+    document.body.append(editor);
+    await editor.updateComplete;
+
+    await vi.waitFor(() => {
+      expect(commands).toHaveBeenCalledOnce();
+    });
+
+    editDocument(editor, "/");
+    await vi.waitFor(() => {
+      expect(completionMenu(editor).items.map((item) => item.insertText)).toEqual(["/tree"]);
+    });
+    expect(commands).toHaveBeenCalledOnce();
+  });
+
+  it("refetches the slash-command list when the editor moves to another session", async () => {
+    const commands = vi.spyOn(api, "commands").mockResolvedValue([{ name: "tree", source: "builtin" }]);
+    const editor = new PromptEditor();
+    editor.sessionId = "session-a";
+    editor.cwd = "/repo";
+    document.body.append(editor);
+    await editor.updateComplete;
+    await vi.waitFor(() => {
+      expect(commands).toHaveBeenCalledOnce();
+    });
+
+    editor.sessionId = "session-b";
+    await editor.updateComplete;
+    await vi.waitFor(() => {
+      expect(commands).toHaveBeenCalledTimes(2);
+    });
+    expect(commands.mock.calls.map((call) => call[0])).toEqual([
+      { id: "session-a", cwd: "/repo" },
+      { id: "session-b", cwd: "/repo" },
+    ]);
+  });
+
   it.each(["document", "session", "machine"] as const)("invalidates an in-flight command request when the %s changes to a no-trigger draft", async (change) => {
     let resolveCommands!: (commands: SlashCommand[]) => void;
     const pending = new Promise<SlashCommand[]>((resolve) => { resolveCommands = resolve; });

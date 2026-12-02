@@ -45,6 +45,10 @@ export function registerSessionProxyRoutes(
       else {
         const contentType = upstream.headers["content-type"];
         if (contentType !== undefined && contentType !== "") reply.header("content-type", contentType);
+        // The daemon decides which responses a browser may reuse; a cancelled
+        // request above keeps its own no-store policy.
+        const cacheControl = upstream.headers["cache-control"];
+        if (cacheControl !== undefined && cacheControl !== "") reply.header("cache-control", cacheControl);
       }
       return upstream.body !== "" ? parseJson(upstream.body) : undefined;
     } catch (error) {

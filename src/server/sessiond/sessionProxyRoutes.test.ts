@@ -191,6 +191,16 @@ describe("machine-scoped session proxy routes", () => {
     expect(daemon.requests).toEqual([{ method: "GET", path: "/sessions/session-1/transcript-snapshot?cwd=%2Frepo&limit=25", body: undefined }]);
   });
 
+  it.each(["/api", "/api/machines/local"])("keeps the daemon's cache policy for reusable session reads through %s", async (prefix) => {
+    daemon.respondWith({ statusCode: 200, headers: { "content-type": "application/json", "cache-control": "private, max-age=60" }, body: JSON.stringify([{ name: "tree", source: "builtin" }]) });
+
+    const response = await app.inject({ method: "GET", url: `${prefix}/sessions/session-1/commands?cwd=%2Frepo` });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("private, max-age=60");
+    expect(daemon.requests).toEqual([{ method: "GET", path: "/sessions/session-1/commands?cwd=%2Frepo", body: undefined }]);
+  });
+
   it.each(["/api", "/api/machines/local"])("preserves binary image bytes and cache headers through %s", async (prefix) => {
     const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00, 0xc3, 0x28]);
     daemon.respondWith({
