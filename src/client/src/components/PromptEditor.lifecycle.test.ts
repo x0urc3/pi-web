@@ -180,6 +180,18 @@ describe("PromptEditor completion reset lifecycle", () => {
     expect(commands).toHaveBeenCalledOnce();
   });
 
+  it("does not request the slash-command list for a session that is still being created", async () => {
+    const commands = vi.spyOn(api, "commands").mockResolvedValue([{ name: "tree", source: "builtin" }]);
+    const editor = new PromptEditor();
+    editor.sessionId = "creating:token";
+    editor.cwd = "/repo";
+    document.body.append(editor);
+    await editor.updateComplete;
+    await Promise.resolve();
+
+    expect(commands).not.toHaveBeenCalled();
+  });
+
   it("refetches the slash-command list when the editor moves to another session", async () => {
     const commands = vi.spyOn(api, "commands").mockResolvedValue([{ name: "tree", source: "builtin" }]);
     const editor = new PromptEditor();

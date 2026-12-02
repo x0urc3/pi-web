@@ -15,6 +15,7 @@ import { inputModeForDraft, inputModesEqual, type InputMode } from "../inputMode
 import { machineSessionKey } from "../machineKeys";
 import type { StagedPromptChip } from "../promptChips";
 import { detectPromptCompletionTrigger, fileCompletionInsertText, modelCompletionChoices, type PromptCompletionTrigger } from "../promptCompletions";
+import { isCreatingSessionId } from "../route";
 import { promptArgumentHintExtension, setPromptArgumentHint } from "../promptArgumentHint";
 import { clearDraft, loadDraft, saveDraft } from "../promptDraftStorage";
 import { clearStagedAttachments, loadStagedAttachments, saveStagedAttachments, type PendingAttachment } from "../promptAttachmentStaging";
@@ -656,6 +657,8 @@ export class PromptEditor extends LitElement {
     const sessionId = this.sessionId;
     const cwd = this.cwd;
     if (sessionId === undefined || sessionId === "" || cwd === undefined || cwd === "") return;
+    // A session that is still being created has no command list yet.
+    if (isCreatingSessionId(sessionId)) return;
     const session: SessionRef = { id: sessionId, cwd };
     const existing = this.commandCompletionLookup;
     if (existing !== undefined) {
