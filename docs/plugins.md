@@ -29,6 +29,7 @@ This is the documentation entry point for agents and developers building PI WEB 
 | --- | --- |
 | Show project health, service links, or environment information | Workspace labels and panels |
 | Identify a conversation's workflow and link to its saved context | Session-list labels and public session metadata |
+| Show host or service utilization next to the session status | Browser v5 status bar items |
 | Add a dashboard, file viewer, or project-specific tool | Workspace panels, file helpers, and browser UI |
 | Make common actions easier to find | Action-palette commands and shortcuts |
 | Act on a chat message | Message-action callbacks |
@@ -122,6 +123,12 @@ Older hosts may lack this capability. After upgrading, restart the session daemo
 Plugins can add text, links, or custom indicators to conversations, including unselected and archived rows. Indicators can use public session metadata to open saved workflow context on the row's machine and workspace without a live Pi connection.
 
 They appear only in the session list, not the top Session pill or transcript bubbles. Older hosts ignore session labels; update PI WEB to use them.
+
+### Add indicators to the status bar
+
+Plugins can append text or custom indicators to the core status bar, next to the session's token counts, context usage, and cost. Items are ordered by their contribution `order`, then by qualified contribution ID, and a failing item is dropped without hiding the others.
+
+A status bar item callback receives the selected machine and the host services for that machine, including a scoped backend for the plugin's own server entry. Machine-specific plugins only contribute for the machine they are registered on. Status bar contributions require browser API v5; older hosts ignore them.
 
 ### Discover projects on the context's machine
 
@@ -592,6 +599,7 @@ Keep gateways and targets compatible. During this plugin API transition, upgrade
 - **Mermaid** uses the default manual mode: choose **Render** to preview `mermaid` fences and `.mmd`/`.mermaid` text files. Its bundled engine runs locally in an opaque-origin sandbox with network access blocked; no diagram service receives your source. One shared engine renders diagrams one at a time and is unloaded after a minute without use; rendered diagrams are shown as static images. Interactive links and external resources are intentionally unavailable. Disable Mermaid in plugin Settings to keep plain code rendering. Only a browser reload is needed after changing this browser-only plugin.
 - **Code highlighting** colours completed chat code fences in common languages automatically, including JavaScript/TypeScript, Python, shell, HTML/CSS, JSON, Go, Rust, SQL, and diff. Choose **Raw** to view plain source or **Preview** to restore colours; Copy always copies the source. Unsupported, unlabelled, incomplete, and oversized blocks stay plain. Highlighting runs locally without executing code. Disable Code highlighting in plugin Settings to keep plain code rendering; reload the browser after changing this browser-only plugin.
 - **Info** displays machine and PI WEB status without requiring a workspace, adds workspace details when selected, and provides copyable diagnostics.
+- **System metrics** adds host CPU and memory utilization to the status bar, next to the session's context usage and cost. It reads the machine that runs the session daemon, so a selected remote machine reports its own host. Hover the indicators for core count, load average, and absolute memory. Disable the plugin in **Settings → PI WEB plugins** to remove them.
 - **Updates** shows update/restart guidance when relevant and offers a manual update check. Run uses the selected machine's maintenance terminal in `$PI_WEB_DATA_DIR/maintenance` (default `~/.pi-web/maintenance`), whether or not a workspace is selected. Restart buttons use the core machine-lifecycle capability and launch directly, without another dialog; the panel shows their machine, services, and interruption warnings. While preparing the command and opening its terminal, restart buttons on that machine are disabled. Pending feedback ends at terminal acceptance, without tracking the restart itself. Update commands retain the update CLI's confirmation. Execution requires an available Terminal provider on that machine; guidance and Copy remain available without one. See [restarting from PI WEB](config.md#restarting-from-pi-web).
 - **Workspace Tasks** turns project commands into runnable buttons.
 - **Scheduled agent tasks (beta)** is an optional, disabled-by-default package for agent-managed schedules and a read-only **Scheduled tasks** dashboard. See [installation, timezone settings, and execution behavior](scheduled-tasks.md).
