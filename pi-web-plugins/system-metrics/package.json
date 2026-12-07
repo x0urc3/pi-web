@@ -1,0 +1,16 @@
+{
+  "name": "@pi-web/system-metrics-plugin",
+  "private": true,
+  "type": "module",
+  "piWeb": {
+    "plugins": [
+      {
+        "id": "system-metrics",
+        "browserRoot": ".",
+        "module": "browser/pi-web-plugin.js",
+        "serverModule": "server-plugin.js",
+        "machineSpecific": true
+      }
+    ]
+  }
+}
