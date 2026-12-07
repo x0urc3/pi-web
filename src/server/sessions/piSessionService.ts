@@ -112,7 +112,7 @@ import { continuesConversation, requestsHumanIntervention, SESSION_INTERVENTION_
 import { createAskUserOutcome, renderAskUserAnswersText, resolveAskUserRequest } from "./askUserDomain.js";
 import { PendingExtensionDialogStore, type ExtensionDialogCancelReason } from "./pendingExtensionDialogStore.js";
 import { ExtensionDialogWaiters, effectiveExtensionDialogTimeoutMs, extensionDialogCancelValue } from "./extensionDialogWaiters.js";
-import { DEFAULT_EXTENSION_DIALOGS_TIMEOUT_MS } from "../../config.js";
+import { DEFAULT_EXTENSION_DIALOGS_TIMEOUT_MS, DEFAULT_IDLE_SESSION_RELEASE_MS } from "../../config.js";
 import { createSpawnSessionToolDefinition, type SpawnSessionInvocation, type SpawnSessionResult } from "./spawnSessionTool.js";
 import type { SessionUiMetadata } from "../../shared/pluginApiTypes.js";
 import { readSessionUiMetadata, requireSessionUiMetadata, SESSION_UI_METADATA_CUSTOM_TYPE } from "./sessionMetadata.js";
@@ -171,6 +171,23 @@ const MAX_PENDING_UNREAD_MUTATIONS = SESSION_UNREAD_LIMIT + 1;
  * persists, `getSessionFile()` answers and this throttle is bypassed.
  */
 const IDLE_SESSION_FILE_RESOLUTION_THROTTLE_MS = 30_000;
+/**
+ * Longest the daemon waits between looking for hosted runtimes to release.
+ * The window itself is a deployment setting; this only decides how promptly
+ * an expired runtime leaves.
+ */
+const IDLE_SESSION_RELEASE_SWEEP_INTERVAL_MS = 60_000;
+
+/**
+ * How often the daemon looks for hosted runtimes to release.
+ *
+ * A short window is swept more often, so a runtime leaves shortly after it
+ * expires instead of waiting for the longest cadence.
+ */
+function idleSessionReleaseSweepIntervalMs(releaseWindowMs: number): number {
+  if (releaseWindowMs <= 0) return IDLE_SESSION_RELEASE_SWEEP_INTERVAL_MS;
+  return Math.max(1_000, Math.min(IDLE_SESSION_RELEASE_SWEEP_INTERVAL_MS, Math.floor(releaseWindowMs / 4)));
+}
 
 function noop(): void {
   // Intentionally empty default unsubscribe callback.
@@ -1231,6 +1248,13 @@ export interface PiSessionServiceDependencies {
    * defaults apply, with the project-local layer supported for attachments only.
    */
   config?: Pick<PiWebConfigService, "read">;
+  /**
+   * How long a hosted runtime may sit unused before the daemon releases it.
+   * `0` disables the release. A released runtime keeps its session on disk and
+   * is reopened on demand, so the trade is a reopen instead of a permanently
+   * resident transcript.
+   */
+  idleSessionReleaseMs?: number;
 }
 
 export class PiSessionService implements SessionRouteService {
@@ -1336,6 +1360,10 @@ export class PiSessionService implements SessionRouteService {
   private readonly notificationGenerationBySession = new WeakMap<PiAgentSession, SessionNotificationGeneration>();
   /** Last idle-poll transcript file resolution per runtime, throttled; entries die with their runtime. */
   private readonly idleSessionFileResolutions = new WeakMap<PiAgentSession, { at: number; path: string | undefined }>();
+  /** Last time a hosted runtime was used; entries die with their runtime. */
+  private readonly lastUsedAt = new WeakMap<PiAgentSession, number>();
+  private readonly idleSessionReleaseMs: number;
+  private readonly idleSessionReleaseSweep: NodeJS.Timeout;
   private readonly unreadStore: SessionUnreadStore;
   private unreadEligibilityRevision = 0;
   private readonly pendingExtensionDialogStore: PendingExtensionDialogStore;
@@ -1427,6 +1455,8 @@ export class PiSessionService implements SessionRouteService {
     this.createAgentRuntime = deps.createAgentRuntime ?? defaultCreateAgentRuntime;
     this.workspaceActivity = deps.workspaceActivity;
     this.heartbeat = setInterval(() => { this.publishHeartbeats(); }, deps.heartbeatIntervalMs ?? 2000);
+    this.idleSessionReleaseMs = deps.idleSessionReleaseMs ?? DEFAULT_IDLE_SESSION_RELEASE_MS;
+    this.idleSessionReleaseSweep = setInterval(() => { this.releaseIdleSessions(); }, idleSessionReleaseSweepIntervalMs(this.idleSessionReleaseMs));
     this.commandService = new SessionCommandService(
       (sessionId) => this.getActive(this.activeSessionRef(sessionId)),
       (sessionId, text) => this.prompt(this.activeSessionRef(sessionId), text, undefined, undefined, { echoUserMessage: false }),
@@ -1573,6 +1603,7 @@ export class PiSessionService implements SessionRouteService {
     this.unreadPublicationStopped = true;
     this.clearUnreadPublicationRetry();
     clearInterval(this.heartbeat);
+    clearInterval(this.idleSessionReleaseSweep);
     this.clearCompactionDrainTimers();
     // Same startup-park hazard as closeActive(): settle `session_start` dialogs
     // of sessions still binding extensions before awaiting their pending opens.
@@ -4518,7 +4549,11 @@ export class PiSessionService implements SessionRouteService {
     return [...names];
   }
 
-  private async closeActive(sessionId: string, notificationPolicy: NotificationClosePolicy = CLEAR_RUNTIME_NOTIFICATIONS): Promise<void> {
+  private async closeActive(
+    sessionId: string,
+    notificationPolicy: NotificationClosePolicy = CLEAR_RUNTIME_NOTIFICATIONS,
+    options: { keepMedia?: boolean } = {},
+  ): Promise<void> {
     // A session whose open is parked on a `session_start` dialog holds its
     // pending open until the dialog settles; settle it first so closing cannot
     // block behind the dialog timeout (which `0` makes infinite).
@@ -4541,7 +4576,9 @@ export class PiSessionService implements SessionRouteService {
     this.endSessionExtensionDialogs(sessionId);
     this.mcpAuthFlows.cancelSession(sessionId);
     this.active.delete(sessionId);
-    this.events.mediaIndex.forgetSession({ id: sessionId, cwd: active.runtime.session.sessionManager.getCwd() });
+    if (options.keepMedia !== true) {
+      this.events.mediaIndex.forgetSession({ id: sessionId, cwd: active.runtime.session.sessionManager.getCwd() });
+    }
     this.activities.delete(sessionId);
     const session = active.runtime.session;
     const cwd = session.sessionManager.getCwd();
@@ -4658,7 +4695,10 @@ export class PiSessionService implements SessionRouteService {
     const active = this.activeForRef(ref);
     const pending = this.pendingSessionOpens.get(JSON.stringify([canonicalizeStoredCwd(ref.cwd), active?.runtime.session.sessionId ?? ref.id]));
     if (pending !== undefined) return pending.promise;
-    if (active !== undefined) return active;
+    if (active !== undefined) {
+      this.markRuntimeUsed(active.runtime.session);
+      return active;
+    }
 
     const archived = await this.getArchived(ref);
     if (options.writableOnly === true && archived !== undefined) {
@@ -4827,20 +4867,29 @@ export class PiSessionService implements SessionRouteService {
 
     if (notificationOwnership === "registered") {
       const notificationIdentity = notificationIdentityForSession(runtime.session);
-      const existingCandidate = this.notificationStore.beginReplacementForSession(
-        notificationIdentity.sessionId,
-        notificationIdentity.cwd,
-      );
-      if (existingCandidate !== undefined) {
-        notificationGeneration = existingCandidate;
-        notificationOwnership = "replacement";
+      // A session released while idle keeps its notification generation: the
+      // store is keyed by session identity, so the inbox the user last saw
+      // survives the release instead of being replaced by an empty one.
+      const preserved = this.notificationStore.currentGeneration(notificationIdentity.sessionId, notificationIdentity.cwd);
+      if (preserved !== undefined) {
+        notificationGeneration = preserved;
+        notificationOwnership = "external";
       } else {
-        const registration = this.notificationStore.registerSession(
+        const existingCandidate = this.notificationStore.beginReplacementForSession(
           notificationIdentity.sessionId,
           notificationIdentity.cwd,
         );
-        notificationGeneration = registration.generation;
-        this.publishNotificationMutations(registration.mutations);
+        if (existingCandidate !== undefined) {
+          notificationGeneration = existingCandidate;
+          notificationOwnership = "replacement";
+        } else {
+          const registration = this.notificationStore.registerSession(
+            notificationIdentity.sessionId,
+            notificationIdentity.cwd,
+          );
+          notificationGeneration = registration.generation;
+          this.publishNotificationMutations(registration.mutations);
+        }
       }
     }
     if (notificationGeneration !== undefined) this.notificationGenerationBySession.set(runtime.session, notificationGeneration);
@@ -5272,6 +5321,7 @@ export class PiSessionService implements SessionRouteService {
     }
     this.restoreSubsessionReceipts(session);
     this.reconcileRuntimeMessageCount(session);
+    this.markRuntimeUsed(session);
     this.interventionStates.set(session, sessionInterventionRequired(session.sessionManager.getEntries?.() ?? session.sessionManager.getBranch()));
     this.publishedSessionNames.set(session, { sessionId: session.sessionId, name: session.sessionName });
     this.statistics.initialize(session);
@@ -5591,6 +5641,65 @@ export class PiSessionService implements SessionRouteService {
       : { type: "session.name", sessionId: session.sessionId, name: session.sessionName } as const;
     this.events.publish(session.sessionId, event);
     this.events.publishGlobal(event);
+  }
+
+  /** Record that a runtime was used, so the idle sweep leaves it alone. */
+  private markRuntimeUsed(session: PiAgentSession): void {
+    this.lastUsedAt.set(session, this.now().getTime());
+  }
+
+  /**
+   * Release hosted runtimes nobody has used for a while.
+   *
+   * A hosted runtime keeps its whole transcript in memory and keeps the
+   * heartbeat walking it, so a daemon that served every session of a busy
+   * workspace held all of them for its whole life. A released runtime is
+   * reopened on demand from its session file.
+   */
+  private releaseIdleSessions(): void {
+    if (this.idleSessionReleaseMs <= 0) return;
+    const now = this.now().getTime();
+    for (const active of [...this.active.values()]) {
+      const session = active.runtime.session;
+      const lastUsedAt = this.lastUsedAt.get(session);
+      if (lastUsedAt === undefined) continue;
+      if (now - lastUsedAt < this.idleSessionReleaseMs) continue;
+      if (!this.canReleaseIdleSession(session)) continue;
+      void this.releaseIdleSession(session).catch((error: unknown) => {
+        this.logger.info({ sessionId: session.sessionId, error: errorMessage(error) }, "could not release an idle session runtime");
+      });
+    }
+  }
+
+  /** A runtime may only be released while nothing depends on it. */
+  private canReleaseIdleSession(session: PiAgentSession): boolean {
+    if (this.hasActiveWork(session)) return false;
+    if (this.startupSessions.has(session.sessionId)) return false;
+    if (this.pendingSessionOpenPromises(session.sessionId).length > 0) return false;
+    if (this.pendingExtensionDialogStore.pendingDialogs(session.sessionId).length > 0) return false;
+    if (this.mcpAuthFlows.hasSessionFlow(session.sessionId)) return false;
+    // A tracked child reports into its parent's completion inbox.
+    if (this.subsessionLinkForActiveChild(session) !== undefined) return false;
+    // A parent with a live child keeps its runtime: the child completes into it.
+    for (const link of this.subsessionLinks.values()) {
+      if (link.parentSessionId === session.sessionId && this.active.has(link.childSessionId)) return false;
+    }
+    // A browser watching the session expects live events from it.
+    if (this.events.hasSubscribers(session.sessionId)) return false;
+    // A session that was never persisted cannot be reopened.
+    if (!sessionFileExists(session.sessionFile)) return false;
+    return true;
+  }
+
+  private async releaseIdleSession(session: PiAgentSession): Promise<void> {
+    const sessionId = session.sessionId;
+    if (this.active.get(sessionId)?.runtime.session !== session) return;
+    const idleMs = this.now().getTime() - (this.lastUsedAt.get(session) ?? this.now().getTime());
+    // Defer the notifications: the session still exists and is reopened on
+    // demand, so its inbox must survive the release. Media bindings stay too:
+    // a browser may still fetch an image it was given earlier.
+    await this.closeActive(sessionId, DEFER_RUNTIME_NOTIFICATIONS, { keepMedia: true });
+    this.logger.info({ sessionId, idleMs }, "released an idle session runtime");
   }
 
   private publishHeartbeats(): void {

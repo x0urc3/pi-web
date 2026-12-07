@@ -44,6 +44,8 @@ export interface SessionServiceDependencyInput {
   appendSystemPromptSections: readonly string[];
   /** Auto-cancel delay for extension dialogs whose extension set no timeout; `0` waits forever. */
   extensionDialogsTimeoutMs: number;
+  /** How long a hosted runtime may sit unused before the daemon releases it; `0` disables the release. */
+  idleSessionReleaseMs: number;
 }
 
 /**
@@ -75,6 +77,7 @@ export function sessionServiceDependencies(input: SessionServiceDependencyInput)
     askUserEnabled: input.askUserEnabled,
     appendSystemPromptSections: input.appendSystemPromptSections,
     extensionDialogsTimeoutMs: input.extensionDialogsTimeoutMs,
+    idleSessionReleaseMs: input.idleSessionReleaseMs,
     notificationStore: input.notificationStore,
     unreadStore: input.unreadStore,
     onUnreadChanged: input.onUnreadChanged,

@@ -125,6 +125,11 @@ export class McpAuthFlowService {
     if (flow) this.requestCancel(flow);
   }
 
+  /** Whether a session still owns an authentication flow. */
+  hasSessionFlow(sessionId: string): boolean {
+    return this.sessions.has(sessionId);
+  }
+
   dispose(): void {
     this.disposed = true;
     for (const flow of this.flows.values()) {

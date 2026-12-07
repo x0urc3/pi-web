@@ -91,6 +91,29 @@ export const DEFAULT_ATTACHMENT_FOLDER = ".pi-web/attachments";
 export const DEFAULT_EXTENSION_DIALOGS_TIMEOUT_MS = 300_000;
 const MAX_TIMER_TIMEOUT_MS = 2_147_483_647;
 
+/**
+ * Default window a hosted session runtime may sit unused before the daemon
+ * releases it: fifteen minutes. A released runtime keeps its session on disk
+ * and is reopened on demand.
+ */
+export const DEFAULT_IDLE_SESSION_RELEASE_MS = 15 * 60_000;
+export const PI_WEB_IDLE_SESSION_RELEASE_MS_ENV = "PI_WEB_IDLE_SESSION_RELEASE_MS";
+
+/**
+ * How long the session daemon keeps a hosted session runtime that nobody is
+ * using. `0` disables the release. The daemon reads it at startup, so changing
+ * it needs a daemon restart on that machine.
+ */
+export function idleSessionReleaseWindowMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env[PI_WEB_IDLE_SESSION_RELEASE_MS_ENV];
+  if (raw === undefined || raw === "") return DEFAULT_IDLE_SESSION_RELEASE_MS;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0 || value > MAX_TIMER_TIMEOUT_MS) {
+    throw new Error(`${PI_WEB_IDLE_SESSION_RELEASE_MS_ENV} must be a non-negative integer no greater than ${String(MAX_TIMER_TIMEOUT_MS)}`);
+  }
+  return value;
+}
+
 export const PI_WEB_AGENT_COMMAND_ENV = "PI_WEB_AGENT_COMMAND";
 export const PI_WEB_AGENT_DIR_ENV = "PI_WEB_AGENT_DIR";
 export const PI_WEB_AGENT_SESSION_DIR_ENV = "PI_WEB_AGENT_SESSION_DIR";
