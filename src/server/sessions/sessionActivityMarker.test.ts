@@ -216,6 +216,29 @@ describe("SessionActivityMarker", () => {
     await expect(marker.dispose()).resolves.toBeUndefined();
   });
 
+  it("ignores a foreign marker whose transcript is gone", async () => {
+    const observer = service("observer");
+    await writeFile(sidecar, JSON.stringify({ owner: "foreign", updatedAt: now }));
+    await rm(file);
+    await observer.refresh(file, false);
+    expect(observer.isActiveElsewhere(file)).toBe(false);
+    await observer.refresh(file, true);
+    expect(observer.isActiveElsewhere(file)).toBe(false);
+    // The foreign marker is not ours to remove, and no marker of our own is
+    // created for a transcript that does not exist.
+    expect(await contents()).toEqual({ owner: "foreign", updatedAt: now });
+  });
+
+  it("does not let a missing transcript create a marker directory", async () => {
+    const onError = vi.fn();
+    const marker = service("owner", onError);
+    const missing = join(directory, "absent", "session.jsonl");
+    await marker.refresh(missing, false);
+    await marker.refresh(missing, true);
+    expect(onError).not.toHaveBeenCalled();
+    await expect(stat(join(directory, "absent"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("assigns a distinct default owner to each service", async () => {
     const first = service();
     const second = service();

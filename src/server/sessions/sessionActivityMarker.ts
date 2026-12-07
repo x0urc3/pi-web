@@ -16,6 +16,8 @@ interface Entry {
 const markerPath = (sessionFile: string): string => `${sessionFile}.pi-web-activity.json`;
 const isMissing = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+/** How long a marker stays meaningful: an older one reads as absent. */
+const MARKER_FRESHNESS_MS = 15_000;
 
 /** Best-effort advisory presence, not a lock or an atomic ownership claim. */
 export class SessionActivityMarker {
@@ -45,14 +47,23 @@ export class SessionActivityMarker {
       state.busy = busy;
       state.refreshedAt = now;
       // Keep the last known activity visible until the filesystem read completes.
-      // Never create directories or sidecars for transcripts that do not exist.
-      await stat(sessionFile);
       const marker = await this.readMarker(sessionFile);
-      state.activeElsewhere = marker !== undefined && marker.owner !== this.owner && now - marker.updatedAt <= 15_000;
-      if (state.activeElsewhere) return;
+      const foreign = marker !== undefined && marker.owner !== this.owner && now - marker.updatedAt <= MARKER_FRESHNESS_MS;
       if (busy) {
+        // Never create directories or sidecars for transcripts that do not exist.
+        await stat(sessionFile);
+        state.activeElsewhere = foreign;
+        if (state.activeElsewhere) return;
         await writeFile(markerPath(sessionFile), JSON.stringify({ owner: this.owner, updatedAt: now }));
-      } else if (marker?.owner === this.owner) {
+        return;
+      }
+      // An idle session reads the sidecar only to learn about another owner.
+      // The transcript only has to exist when such a marker was found, so an
+      // idle session without one costs a single read instead of a read and a
+      // stat.
+      state.activeElsewhere = foreign && await this.transcriptExists(sessionFile);
+      if (state.activeElsewhere) return;
+      if (marker?.owner === this.owner) {
         await unlink(markerPath(sessionFile));
       }
     });
@@ -92,6 +103,17 @@ export class SessionActivityMarker {
       }
     });
     return entry.pending;
+  }
+
+  /** Whether the transcript a marker belongs to still exists. */
+  private async transcriptExists(sessionFile: string): Promise<boolean> {
+    try {
+      await stat(sessionFile);
+      return true;
+    } catch (error: unknown) {
+      if (isMissing(error)) return false;
+      throw error;
+    }
   }
 
   private async readMarker(sessionFile: string): Promise<Marker | undefined> {
