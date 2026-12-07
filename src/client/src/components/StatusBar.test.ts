@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it } from "vitest";
+import { html } from "lit";
 import type { SessionStatus } from "../api";
 import { localization } from "../localization/browser";
 import { StatusBar, statusBarMessages as messages } from "./StatusBar";
@@ -38,6 +39,21 @@ it("updates status formatting and context variants when the locale changes", asy
       expect(bar.shadowRoot?.textContent).toContain(new Intl.NumberFormat("de-DE", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(snapshot.cost));
     }
   }
+});
+
+it("renders plugin-contributed status bar items alongside the session status", async () => {
+  const bar = new StatusBar();
+  document.body.append(bar);
+  bar.status = status();
+  bar.items = [
+    { type: "text", text: "CPU 12%", title: "Host processor" },
+    { type: "render", render: () => html`<span>MEM 38%</span>` },
+  ];
+  await bar.updateComplete;
+  expect(bar.shadowRoot?.textContent).toContain("CPU 12%");
+  expect(bar.shadowRoot?.textContent).toContain("MEM 38%");
+  expect(bar.shadowRoot?.querySelector("span[title]")?.getAttribute("title")).toBe("Host processor");
+  expect(bar.shadowRoot?.textContent).toContain(messages.t("contextUnknown"));
 });
 
 function status(): SessionStatus {

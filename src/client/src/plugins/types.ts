@@ -102,6 +102,7 @@ export interface PluginContributions {
   workspacePanels?: WorkspacePanelContribution[];
   workspaceLabels?: WorkspaceLabelContribution[];
   sessionLabels?: SessionLabelContribution[];
+  statusBarItems?: StatusBarContribution[];
   themes?: ThemeContribution[];
   fileIconThemes?: FileIconThemeContribution[];
   themePairs?: ThemePairContribution[];
@@ -446,6 +447,27 @@ export interface SessionLabelContribution {
 }
 
 export interface QualifiedSessionLabelContribution extends SessionLabelContribution {
+  id: QualifiedContributionId;
+  pluginId: PluginId;
+  localId: LocalContributionId;
+  machineId?: string;
+}
+
+/** Machine-targeted status bar context, before host services are attached. */
+export interface StatusBarContext {
+  machine: PluginMachine;
+}
+
+export type { StatusBarItem } from "../../../plugin-api";
+
+export interface StatusBarContribution {
+  id: LocalContributionId;
+  order?: number;
+  visible?: (context: StatusBarContext) => boolean;
+  items: (context: StatusBarContext) => import("../../../plugin-api").StatusBarItem[];
+}
+
+export interface QualifiedStatusBarContribution extends StatusBarContribution {
   id: QualifiedContributionId;
   pluginId: PluginId;
   localId: LocalContributionId;

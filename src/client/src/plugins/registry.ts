@@ -26,7 +26,7 @@ import { MarkdownRenderingService, markdownRenderingCapabilityToken } from "../f
 import type { MarkdownEngine } from "../formatting/markdownEngine";
 import { snapshotMarkdownExtension, type RegisteredMarkdownExtension } from "./markdownExtensions";
 import { requirePluginBackendRevision } from "../../../shared/pluginBackendProtocol";
-import type { ApplicationPanelContext, ApplicationPanelContribution, QualifiedApplicationPanelContribution, PiWebPluginRegistration, PiWebPluginRegistrationDeclaration, PluginAction, PluginActivationContext, PluginActivationResult, PluginCapability, PluginCapabilityProvision, PluginContributions, PluginRuntimeContext, PluginStartContext, QualifiedContributionId, QualifiedPluginAction, QualifiedThemeContribution, QualifiedThemePairContribution, QualifiedWorkspaceLabelContribution, QualifiedWorkspacePanelContribution, QualifiedSessionLabelContribution, SessionLabelContext, SessionLabelContribution, SessionLabelItem, ThemeContribution, ThemePairContribution, WorkspaceInvalidation, WorkspaceLabelContext, WorkspaceLabelContribution, WorkspaceLabelItem, WorkspacePanelContext, WorkspacePanelContribution, WorkspacePluginBinding, WorkspaceResource } from "./types";
+import type { ApplicationPanelContext, ApplicationPanelContribution, QualifiedApplicationPanelContribution, PiWebPluginRegistration, PiWebPluginRegistrationDeclaration, PluginAction, PluginActivationContext, PluginActivationResult, PluginCapability, PluginCapabilityProvision, PluginContributions, PluginRuntimeContext, PluginStartContext, QualifiedContributionId, QualifiedPluginAction, QualifiedThemeContribution, QualifiedThemePairContribution, QualifiedWorkspaceLabelContribution, QualifiedWorkspacePanelContribution, QualifiedSessionLabelContribution, QualifiedStatusBarContribution, SessionLabelContext, SessionLabelContribution, SessionLabelItem, StatusBarContext, StatusBarContribution, StatusBarItem, ThemeContribution, ThemePairContribution, WorkspaceInvalidation, WorkspaceLabelContext, WorkspaceLabelContribution, WorkspaceLabelItem, WorkspacePanelContext, WorkspacePanelContribution, WorkspacePluginBinding, WorkspaceResource } from "./types";
 
 const idPattern = /^[a-z][a-z0-9.-]*$/u;
 const localIdPattern = /^[a-z][a-z0-9.-]*$/u;
@@ -47,6 +47,8 @@ export interface PluginRegistryOptions {
   localization?: LocalizationService;
   /** Request a composer refresh after browser-memory chip staging changes. */
   onPromptChipsChanged?: () => void;
+  /** Request a host refresh after plugin contributions are published or removed. */
+  onContributionsChanged?: () => void;
   /** Live public selection projection; standalone registries default to no selection. */
   getSelection?: () => PluginSelectionSnapshot;
   /** Host lifecycle gate for the machine a contribution will act against. */
@@ -114,6 +116,7 @@ interface PreparedPluginContributions {
   readonly applicationPanels: readonly QualifiedApplicationPanelContribution[];
   readonly workspaceLabels: readonly QualifiedWorkspaceLabelContribution[];
   readonly sessionLabels: readonly QualifiedSessionLabelContribution[];
+  readonly statusBarItems: readonly QualifiedStatusBarContribution[];
   readonly themes: readonly QualifiedThemeContribution[];
   readonly fileIconThemes: readonly QualifiedFileIconThemeContribution[];
   readonly themePairs: readonly QualifiedThemePairContribution[];
@@ -294,6 +297,7 @@ export class PluginRegistry {
   private readonly applicationPanels: QualifiedApplicationPanelContribution[] = [];
   private readonly workspaceLabels: QualifiedWorkspaceLabelContribution[] = [];
   private readonly sessionLabels: QualifiedSessionLabelContribution[] = [];
+  private readonly statusBarItems: QualifiedStatusBarContribution[] = [];
   private readonly stylesheets: QualifiedStylesheetContribution[] = [];
   private readonly themes: QualifiedThemeContribution[] = [];
   private declarativeThemes: readonly QualifiedThemeContribution[] = [];
@@ -415,11 +419,13 @@ export class PluginRegistry {
     this.applicationPanels.splice(0);
     this.workspaceLabels.splice(0);
     this.sessionLabels.splice(0);
+    this.statusBarItems.splice(0);
     this.stylesheets.splice(0);
     this.themes.splice(0);
     this.fileIconThemes.splice(0);
     this.themePairs.splice(0);
     this.contributionIds.clear();
+    this.options.onContributionsChanged?.();
     for (const plugin of plugins) {
       const dispose = plugin.activation.dispose?.bind(plugin.activation);
       if (dispose === undefined) continue;
@@ -693,6 +699,7 @@ export class PluginRegistry {
     const workspacePanels = (contributions.workspacePanels ?? []).map((panel) => this.qualifyWorkspacePanel(runtimePluginId, panel, registration.machineId, registration.sourcePluginId, backendRevision, pairedRequestVersion, pairedChannelVersion, pairedResourceVersion, contributionIds));
     const workspaceLabels = (contributions.workspaceLabels ?? []).map((contribution) => this.qualifyWorkspaceLabelContribution(runtimePluginId, contribution, registration.machineId, registration.sourcePluginId, backendRevision, pairedRequestVersion, pairedChannelVersion, pairedResourceVersion, contributionIds));
     const sessionLabels = (contributions.sessionLabels ?? []).map((contribution) => this.qualifySessionLabelContribution(runtimePluginId, contribution, registration.machineId, registration.sourcePluginId, backendRevision, pairedRequestVersion, pairedChannelVersion, pairedResourceVersion, contributionIds));
+    const statusBarItems = (contributions.statusBarItems ?? []).map((contribution) => this.qualifyStatusBarContribution(runtimePluginId, contribution, registration.machineId, registration.sourcePluginId, contributionIds));
     const stylesheets = (contributions.stylesheets ?? []).map((style) => ({
       ...this.qualifyStylesheet(runtimePluginId, style, contributionIds),
       ...(registration.machineId === undefined ? {} : { machineId: registration.machineId }),
@@ -711,7 +718,7 @@ export class PluginRegistry {
     const themePairs = registration.machineId === undefined
       ? (contributions.themePairs ?? []).map((pair) => this.qualifyThemePair(runtimePluginId, pair, contributionIds))
       : [];
-    return Object.freeze({ ids: contributionIds, filePreviewers, contentRenderers, transcriptRenderers, syntaxHighlighters, markdownExtensions, actions, messageActions, applicationPanels, workspacePanels, workspaceLabels, sessionLabels, stylesheets, themes, fileIconThemes, themePairs });
+    return Object.freeze({ ids: contributionIds, filePreviewers, contentRenderers, transcriptRenderers, syntaxHighlighters, markdownExtensions, actions, messageActions, applicationPanels, workspacePanels, workspaceLabels, sessionLabels, statusBarItems, stylesheets, themes, fileIconThemes, themePairs });
   }
 
   private dependencyFailure(
@@ -826,6 +833,7 @@ export class PluginRegistry {
     this.applicationPanels.push(...staged.contributions.applicationPanels);
     this.workspaceLabels.push(...staged.contributions.workspaceLabels);
     this.sessionLabels.push(...staged.contributions.sessionLabels);
+    this.statusBarItems.push(...staged.contributions.statusBarItems);
     this.stylesheets.push(...staged.contributions.stylesheets);
     this.themes.push(...staged.contributions.themes);
     this.fileIconThemes.push(...staged.contributions.fileIconThemes);
@@ -847,6 +855,7 @@ export class PluginRegistry {
       if (staged.declaration.machineSpecific) this.gatewayMachineSpecificPluginIds.add(staged.registration.id);
     }
     this.markdownService.notifyChanged();
+    this.options.onContributionsChanged?.();
   }
 
   private async failBeforeStart(
@@ -1121,6 +1130,36 @@ export class PluginRegistry {
       });
   }
 
+  getStatusBarItems(context: StatusBarContext): StatusBarItem[] {
+    return [...this.statusBarItems]
+      .sort((left, right) => (left.order ?? 1000) - (right.order ?? 1000) || left.id.localeCompare(right.id))
+      .flatMap((contribution) => {
+        const reportFailure = (phase: string, error: unknown) => {
+          console.warn(`PI WEB plugin status bar item ${contribution.id} ${phase} failed for machine ${context.machine.id}`, error);
+        };
+        let phase = "visible";
+        try {
+          if (contribution.visible?.(context) === false) return [];
+          phase = "items";
+          return contribution.items(context).flatMap((item): StatusBarItem[] => {
+            if (item.type !== "render") return [item];
+            try {
+              // Resolve plugin templates while their owner is known, so a failed
+              // item is omitted before the bar renders the remaining items.
+              const template = item.render();
+              return [{ ...item, render: () => template }];
+            } catch (error) {
+              reportFailure("render", error);
+              return [];
+            }
+          });
+        } catch (error) {
+          reportFailure(phase, error);
+          return [];
+        }
+      });
+  }
+
   private qualifyAction(
     pluginId: string,
     action: PluginAction,
@@ -1264,6 +1303,27 @@ export class PluginRegistry {
         && (visible?.(scopedContext(context)) ?? true),
       items: (context) => this.isContributionActive(pluginId, machineId, context.machine.id, sourcePluginId)
         ? items(scopedContext(context)) : [],
+    };
+  }
+
+  private qualifyStatusBarContribution(
+    pluginId: string,
+    contribution: StatusBarContribution,
+    machineId: string | undefined,
+    sourcePluginId: string | undefined,
+    contributionIds: Set<QualifiedContributionId>,
+  ): QualifiedStatusBarContribution {
+    const id = this.qualify(pluginId, contribution.id, contributionIds);
+    const visible = contribution.visible;
+    const items = contribution.items;
+    return {
+      ...contribution,
+      id,
+      pluginId,
+      localId: contribution.id,
+      ...(machineId === undefined ? {} : { machineId }),
+      visible: (context) => this.isContributionActive(pluginId, machineId, context.machine.id, sourcePluginId) && (visible?.(context) ?? true),
+      items: (context) => this.isContributionActive(pluginId, machineId, context.machine.id, sourcePluginId) ? items(context) : [],
     };
   }
 
@@ -1568,6 +1628,9 @@ function contributionsForVersion(contributions: PluginContributions, apiVersion:
   if (contributions.fileIconThemes !== undefined) {
     throw new BrowserPluginIncompatibleError("File icon theme contributions require browser API v5");
   }
+  if (contributions.statusBarItems !== undefined) {
+    throw new BrowserPluginIncompatibleError("Status bar contributions require browser API v5");
+  }
   if (contributions.filePreviewers !== undefined || contributions.stylesheets !== undefined || contributions.syntaxHighlighters !== undefined
     || contributions.contentRenderers?.some((renderer) => renderer.title !== undefined || renderer.supports !== undefined) === true
     || contributions.themes?.some((theme) => theme.stylesheets !== undefined) === true) {
@@ -1659,6 +1722,11 @@ function withV5Services(
     })) }),
     ...(contributions.sessionLabels === undefined ? {} : { sessionLabels: contributions.sessionLabels.map(({ visible, items, ...label }) => ({
       ...label,
+      ...(visible === undefined ? {} : { visible: wrap(visible) }),
+      items: wrap(items),
+    })) }),
+    ...(contributions.statusBarItems === undefined ? {} : { statusBarItems: contributions.statusBarItems.map(({ visible, items, ...item }) => ({
+      ...item,
       ...(visible === undefined ? {} : { visible: wrap(visible) }),
       items: wrap(items),
     })) }),
@@ -1927,7 +1995,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const contributionNames: readonly string[] = ["actions", "applicationPanels", "workspacePanels", "workspaceLabels", "sessionLabels", "stylesheets", "themes", "fileIconThemes", "themePairs", "contentRenderers", "transcriptRenderers", "syntaxHighlighters", "markdownExtensions", "filePreviewers", "messageActions"];
+const contributionNames: readonly string[] = ["actions", "applicationPanels", "workspacePanels", "workspaceLabels", "sessionLabels", "statusBarItems", "stylesheets", "themes", "fileIconThemes", "themePairs", "contentRenderers", "transcriptRenderers", "syntaxHighlighters", "markdownExtensions", "filePreviewers", "messageActions"];
 
 function isPluginContributions(value: unknown): value is PluginContributions {
   if (!isRecord(value)) return false;

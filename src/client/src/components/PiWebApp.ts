@@ -53,7 +53,7 @@ import { serverNoticeMessage } from "../serverNoticeMessages";
 import { ServerNoticesController, visibleServerNotices } from "../serverNotices";
 import type { NotificationGroup, NotificationItem } from "../notificationArea";
 import { sessionNotificationGroup as adaptSessionNotifications } from "../notificationAdapters";
-import type { ApplicationPanelContext, MaintenanceTerminal, PluginNavigationPatchDestination, PluginNavigationOptions, ContributionQueryValue, PiWebPluginRegistration, PluginMachine, PluginPromptEditor, QualifiedContributionId, QualifiedThemeContribution, PluginRuntimeContext, SessionLabelContext, SessionLabelItem, WorkspaceFilesCapabilityV1, WorkspaceHost, WorkspaceInvalidation, WorkspaceLabelContext, WorkspaceLabelItem, WorkspacePanelContext, WorkspacePanelNavigationV1, WorkspacePanelTerminal, WorkspacePluginBinding, WorkspaceTerminalCommandInput } from "../plugins/types";
+import type { ApplicationPanelContext, MaintenanceTerminal, PluginNavigationPatchDestination, PluginNavigationOptions, ContributionQueryValue, PiWebPluginRegistration, PluginMachine, PluginPromptEditor, QualifiedContributionId, QualifiedThemeContribution, PluginRuntimeContext, SessionLabelContext, SessionLabelItem, StatusBarItem, WorkspaceFilesCapabilityV1, WorkspaceHost, WorkspaceInvalidation, WorkspaceLabelContext, WorkspaceLabelItem, WorkspacePanelContext, WorkspacePanelNavigationV1, WorkspacePanelTerminal, WorkspacePluginBinding, WorkspaceTerminalCommandInput } from "../plugins/types";
 import { applyPiWebTheme, clearPiWebTheme, clearStoredThemePreference, configureThemePolicy, effectiveThemePreference, getThemePolicy, readStoredThemePreference, resolveThemePreference, writeStoredThemePreference, type ThemePreference, type ThemePreferenceResolution } from "../theme";
 import { createCorePlugin } from "../plugins/core";
 import { localizeBuiltInThemeMetadata, themePackPlugin } from "../plugins/themes";
@@ -427,6 +427,7 @@ export class PiWebApp extends LitElement {
   private readonly plugins = new PluginRegistry({
     hostCapabilities: [{ capability: fileIconsCapabilityToken, value: this.fileIcons.capability }],
     onPromptChipsChanged: () => { this.requestUpdate(); },
+    onContributionsChanged: () => { if (this.isConnected) this.requestUpdate(); },
     isContributionEnabled: (pluginId, machineId) => this.pluginContributionAvailable(pluginId, machineId),
     getSelection: () => publicPluginSelection(this.state),
   });
@@ -4402,7 +4403,13 @@ export class PiWebApp extends LitElement {
   }
 
   private renderStatusBar(state: AppState) {
-    return html`<status-bar slot="status" .status=${state.status}></status-bar>`;
+    return html`<status-bar slot="status" .status=${state.status} .items=${this.statusBarItems(state)}></status-bar>`;
+  }
+
+  private statusBarItems(state: AppState): readonly StatusBarItem[] {
+    const machine = state.selectedMachine;
+    if (machine === undefined) return [];
+    return this.plugins.getStatusBarItems({ machine });
   }
 
   private readonly handleOpenNavigationSection = (section: NavigationSection) => { this.openNavigationSection(section); };

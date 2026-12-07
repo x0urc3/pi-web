@@ -136,6 +136,7 @@ export interface PluginContributionsV5 extends Omit<PluginContributions, "action
   workspacePanels?: WorkspacePanelContributionV5[];
   workspaceLabels?: WorkspaceLabelContributionV5[];
   sessionLabels?: SessionLabelContributionV5[];
+  statusBarItems?: StatusBarContributionV5[];
   messageActions?: MessageActionContributionV5[];
 }
 
@@ -164,6 +165,11 @@ export type WorkspaceLabelContributionV5 = Omit<WorkspaceLabelContribution, "vis
 export type SessionLabelContributionV5 = Omit<SessionLabelContribution, "visible" | "items"> & {
   visible?: (context: SessionLabelContextV5) => boolean;
   items: (context: SessionLabelContextV5) => SessionLabelItem[];
+};
+export type StatusBarContextV5 = StatusBarContext;
+export type StatusBarContributionV5 = Omit<StatusBarContribution, "visible" | "items"> & {
+  visible?: (context: StatusBarContextV5) => boolean;
+  items: (context: StatusBarContextV5) => StatusBarItem[];
 };
 export type MessageActionContributionV5 =
   | (Omit<EntryMessageActionContribution, "run" | "ariaLabel" | "visible" | "enabled"> & {
@@ -1069,6 +1075,34 @@ export interface SessionLabelContribution {
   order?: number;
   visible?: (context: SessionLabelContext) => boolean;
   items: (context: SessionLabelContext) => SessionLabelItem[];
+}
+
+/** Context for status bar items contributed by plugins. */
+export interface StatusBarContext extends PluginDiscoveryContext {
+  /** Machine the status bar currently targets. */
+  readonly machine: PluginMachine;
+}
+
+export type StatusBarItem = StatusBarTextItem | StatusBarRenderItem;
+
+export interface StatusBarTextItem {
+  type: "text";
+  text: string;
+  title?: string;
+}
+
+export interface StatusBarRenderItem {
+  type: "render";
+  render: () => TemplateResult;
+}
+
+/** Indicators appended to the core status bar. Callbacks are synchronous and side-effect-free. */
+export interface StatusBarContribution {
+  id: LocalContributionId;
+  /** Lower numbers come first; default 1000. Ties use qualified contribution IDs. */
+  order?: number;
+  visible?: (context: StatusBarContext) => boolean;
+  items: (context: StatusBarContext) => StatusBarItem[];
 }
 
 /** Transparent artwork rendered as a single-tone alpha mask. Remote assets require CORS. */
